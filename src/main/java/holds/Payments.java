@@ -41,7 +41,9 @@ public class Payments {
             paymentStmt.setInt(2, paymentID);
             ResultSet paymentRs = paymentStmt.executeQuery();
             if (paymentRs.next()) {
+                saveMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, false);
                 PaymentState paymentState = PaymentState.valueOf(paymentRs.getString("state").toUpperCase());
+                conn.commit();
                 return paymentState == PaymentState.COMPLETED;
             }
 
@@ -57,16 +59,7 @@ public class Payments {
             long availableCents = accountRs.getLong("availableCents");
 
             if (availableCents >= amountCents) {
-                String addMessageQuery = "INSERT INTO messages VALUES (?, ?, ?, ?::MessageType, ?, ?, ?)";
-                PreparedStatement addMessageStmt = conn.prepareStatement(addMessageQuery);
-                addMessageStmt.setInt(1, accountID);
-                addMessageStmt.setInt(2, paymentID);
-                addMessageStmt.setInt(3, messageID);
-                addMessageStmt.setString(4, MessageType.HOLD.toString());
-                addMessageStmt.setTimestamp(5, createdAt);
-                addMessageStmt.setLong(6, amountCents);
-                addMessageStmt.setBoolean(7, true);
-                addMessageStmt.executeUpdate();
+                saveMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, true);
 
                 String addPaymentQuery = "INSERT INTO payments VALUES (?, ?, ?::PaymentState, ?, ?)";
                 PreparedStatement addPaymentStmt = conn.prepareStatement(addPaymentQuery);
@@ -88,21 +81,25 @@ public class Payments {
 
                 return true;
             } else {
-                String addMessageQuery = "INSERT INTO messages VALUES (?, ?, ?, ?::MessageType, ?, ?, ?)";
-                PreparedStatement addMessageStmt = conn.prepareStatement(addMessageQuery);
-                addMessageStmt.setInt(1, accountID);
-                addMessageStmt.setInt(2, paymentID);
-                addMessageStmt.setInt(3, messageID);
-                addMessageStmt.setString(4, MessageType.HOLD.toString());
-                addMessageStmt.setTimestamp(5, createdAt);
-                addMessageStmt.setLong(6, amountCents);
-                addMessageStmt.setBoolean(7, false);
-                addMessageStmt.executeUpdate();
+                saveMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, false);
 
                 conn.commit();
 
                 return false;
             }
         }
+    }
+
+    private void saveMessage(Connection conn, int accountID, int paymentID, int messageID, MessageType type, Timestamp createdAt, long messageCents, boolean successful) throws SQLException {
+        String addMessageQuery = "INSERT INTO messages VALUES (?, ?, ?, ?::MessageType, ?, ?, ?)";
+        PreparedStatement addMessageStmt = conn.prepareStatement(addMessageQuery);
+        addMessageStmt.setInt(1, accountID);
+        addMessageStmt.setInt(2, paymentID);
+        addMessageStmt.setInt(3, messageID);
+        addMessageStmt.setString(4, type.toString());
+        addMessageStmt.setTimestamp(5, createdAt);
+        addMessageStmt.setLong(6, messageCents);
+        addMessageStmt.setBoolean(7, successful);
+        addMessageStmt.executeUpdate();
     }
 }
