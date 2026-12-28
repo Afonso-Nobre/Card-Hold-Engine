@@ -13,49 +13,79 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
+/** Starts the HTTP API. Each handler reads the request and passes it to Payments or Accounts. */
 public final class App {
+
+    private record Response(int status, String body) {}
+
+    private interface Handler {
+        Response handle(Map<String, String> form) throws SQLException;
+    }
 
     public static void main(String[] args) throws IOException {
         Database database = Database.fromEnvironment();
         database.migrate();
-
         Payments payments = new Payments(database);
+        Accounts accounts = new Accounts(database);
 
         HttpServer server = HttpServer.create(new InetSocketAddress(8080), 0);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
-        server.createContext("/health", exchange -> health(exchange, database));
-        server.createContext("/holds", exchange -> hold(exchange, payments));
+
+        server.createContext("/health", exchange -> run(exchange, () -> {
+            database.connect().close();
+            return new Response(200, "ok");
+        }));
+
+        post(server, "/holds", form -> answer(payments.hold(
+                id(form, "messageId"), id(form, "paymentId"), id(form, "accountId"), amount(form), now())));
+
+        post(server, "/charges", form -> answer(payments.charge(
+                id(form, "messageId"), id(form, "paymentId"), id(form, "accountId"), amount(form), now())));
+
+        post(server, "/cancels", form -> answer(payments.cancel(
+                id(form, "messageId"), id(form, "paymentId"), id(form, "accountId"), now())));
+
+        post(server, "/accounts", form -> accounts.create(id(form, "accountId"), amount(form))
+                ? new Response(201, "created")
+                : new Response(409, "account already exists"));
+
+        server.createContext("/accounts/", exchange -> run(exchange, () -> {
+            String path = exchange.getRequestURI().getPath();
+            int accountId = Integer.parseInt(path.substring("/accounts/".length()));
+            return accounts.find(accountId)
+                    .map(a -> new Response(200, "available=" + a.availableCents() + " total=" + a.totalCents()))
+                    .orElse(new Response(404, "no such account"));
+        }));
+
         server.start();
         System.out.println("Listening on http://localhost:8080");
     }
 
-    private static void health(HttpExchange exchange, Database database) throws IOException {
-        try (var connection = database.connect()) {
-            respond(exchange, 200, "ok");
-        } catch (SQLException e) {
-            respond(exchange, 503, "database unavailable");
-        }
+    private static void post(HttpServer server, String path, Handler handler) {
+        server.createContext(path, exchange -> run(exchange, () -> exchange.getRequestMethod().equals("POST")
+                ? handler.handle(readForm(exchange))
+                : new Response(405, "use POST")));
     }
 
-    private static void hold(HttpExchange exchange, Payments payments) throws IOException {
-        if (!exchange.getRequestMethod().equals("POST")) {
-            respond(exchange, 405, "use POST");
-            return;
-        }
+    private interface Action {
+        Response run() throws IOException, SQLException;
+    }
+
+    /** Runs the action and turns failures into HTTP errors. */
+    private static void run(HttpExchange exchange, Action action) throws IOException {
+        Response response;
         try {
-            Map<String, String> form = readForm(exchange);
-            boolean accepted = payments.hold(
-                    Integer.parseInt(required(form, "messageId")),
-                    Integer.parseInt(required(form, "paymentId")),
-                    Integer.parseInt(required(form, "accountId")),
-                    Long.parseLong(required(form, "amountCents")),
-                    Timestamp.from(Instant.now()));
-            respond(exchange, 200, accepted ? "accepted" : "declined");
+            response = action.run();
         } catch (IllegalArgumentException e) {
-            respond(exchange, 400, "bad request: " + e.getMessage());
+            response = new Response(400, "bad request: " + e.getMessage());
         } catch (SQLException e) {
             e.printStackTrace();
-            respond(exchange, 500, "something went wrong, safe to retry");
+            response = new Response(500, "database error, send the same message again");
+        }
+        byte[] bytes = (response.body() + "\n").getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(response.status(), bytes.length);
+        try (var out = exchange.getResponseBody()) {
+            out.write(bytes);
         }
     }
 
@@ -72,6 +102,18 @@ public final class App {
         return form;
     }
 
+    private static int id(Map<String, String> form, String name) {
+        return Integer.parseInt(required(form, name));
+    }
+
+    private static long amount(Map<String, String> form) {
+        long cents = Long.parseLong(required(form, "amountCents"));
+        if (cents <= 0) {
+            throw new IllegalArgumentException("amountCents must be above 0");
+        }
+        return cents;
+    }
+
     private static String required(Map<String, String> form, String name) {
         String value = form.get(name);
         if (value == null) {
@@ -80,11 +122,11 @@ public final class App {
         return value;
     }
 
-    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        exchange.sendResponseHeaders(status, bytes.length);
-        try (var out = exchange.getResponseBody()) {
-            out.write(bytes);
-        }
+    private static Response answer(boolean accepted) {
+        return new Response(200, accepted ? "accepted" : "declined");
+    }
+
+    private static Timestamp now() {
+        return Timestamp.from(Instant.now());
     }
 }
