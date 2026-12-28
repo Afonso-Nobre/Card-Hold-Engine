@@ -76,7 +76,7 @@ public class Payments {
     public boolean charge(int messageID, int paymentID, int accountID, long amountCents, Timestamp createdAt) throws SQLException {
         try (Connection conn = this.db.connect()) {
 
-            conn.setAutoCommit(false); // use transaction
+            conn.setAutoCommit(false);
 
             var repeat = findMessage(conn, accountID, messageID);
             if (repeat.isPresent()) return repeat.get();
@@ -107,13 +107,68 @@ public class Payments {
                 }
             }
 
-            createMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, true);
-            createPayment(conn, accountID, paymentID, PaymentState.HOLD, createdAt, amountCents);
+            createMessage(conn, accountID, paymentID, messageID, MessageType.CHARGE, createdAt, amountCents, true);
+            createPayment(conn, accountID, paymentID, PaymentState.COMPLETED, createdAt, amountCents);
             updateAccount(conn, accountID, totalCents - amountCents, availableCents - amountCents);
 
-            conn.commit(); // commit transaction
+            conn.commit();
 
             return true;
+        }
+    }
+
+    /**
+     * This method handles messages of type cancel.
+     *
+     * @param messageID - the ID of the message
+     * @param paymentID - the ID of the payment to which the message is linked
+     * @param accountID - the ID of the user's account
+     * @param createdAt - moment at which the message is sent and the payment timer starts
+     * @return true iff the cancel is successful and false otherwise
+     * @throws SQLException - in case of a database failure
+     */
+    public boolean cancel(int messageID, int paymentID, int accountID, Timestamp createdAt) throws SQLException {
+        try (Connection conn = this.db.connect()) {
+
+            conn.setAutoCommit(false);
+
+            var repeat = findMessage(conn, accountID, messageID);
+            if (repeat.isPresent()) return repeat.get();
+
+            Account account = findAccount(conn, accountID);
+            if (account == null) return false;
+            long totalCents = account.totalCents();
+            long availableCents = account.availableCents();
+
+            Payment payment = findPayment(conn, accountID, paymentID);
+            if (payment != null) {
+                PaymentState paymentState = payment.state();
+                if (paymentState == PaymentState.HOLD) {
+                    long holdCents = payment.paymentCents();
+                    createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, true);
+                    updatePayment(conn, accountID, paymentID, PaymentState.CANCELLED, holdCents);
+                    updateAccount(conn, accountID, totalCents, availableCents + holdCents);
+                    conn.commit();
+                    return true;
+                } else if (paymentState == PaymentState.CANCELLED) {
+                    createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, true);
+                    conn.commit();
+                    return true;
+                } else if (paymentState == PaymentState.COMPLETED) {
+                    createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, false);
+                    conn.commit();
+                    return false;
+                } else {
+                    System.out.println("EXPIRED and EARLYCANCELLED not handled yet");
+                    conn.commit();
+                    return false;
+                }
+            }
+
+            // EARLYCANCEL TO BE IMPLEMENTED
+            createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, false);
+            conn.commit();
+            return false;
         }
     }
 
