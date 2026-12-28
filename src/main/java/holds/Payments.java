@@ -3,6 +3,15 @@ package holds;
 import java.sql.*;
 import java.util.Optional;
 
+/**
+ * Applies hold, charge and cancel messages to an account.
+ * Each message is handled in one transaction, so the payment, the balances and the stored
+ * answer are saved together or not at all. The transaction locks the account row before it reads
+ * anything else. Messages for the same account therefore run one after the other, while different
+ * accounts can run in parallel.
+ * A message ID is unique within an account. Sending the same message again returns the
+ * original answer and changes nothing.
+ */
 public class Payments {
 
     private Database db;
@@ -12,15 +21,17 @@ public class Payments {
     }
 
     /**
-     * This method handles messages of type hold.
+     * Puts money on hold for a new payment. This lowers the available balance but not the total.
      *
-     * @param messageID - the ID of the message
-     * @param paymentID - the ID of the payment to which the message is linked
-     * @param accountID - the ID of the user's account
-     * @param amountCents - the amount in cents to put on hold
-     * @param createdAt - moment at which the message is sent and the payment timer starts
-     * @return true iff the hold is successful and false otherwise
-     * @throws SQLException - in case of a database failure
+     * @param messageID identifies this message, so that repeats are recognised
+     * @param paymentID the payment to create
+     * @param accountID the account to hold the money on
+     * @param amountCents the amount to hold, in cents
+     * @param createdAt when the message was received
+     * @return true if the money is on hold, or if the payment was already completed and nothing
+     *     changed; false if too little is available, the payment is already on hold or cancelled, or
+     *     the account does not exist
+     * @throws SQLException if the database fails, in which case nothing is saved
      */
     public boolean hold(int messageID, int paymentID, int accountID, long amountCents, Timestamp createdAt) throws SQLException {
         try (Connection conn = this.db.connect()) {
@@ -64,15 +75,17 @@ public class Payments {
     }
 
     /**
-     * This method handles messages of type charge.
+     * Takes the final amount for a payment. This replaces its hold, if there is one, even when the
+     * amounts differ. A charge is accepted even if the balance becomes negative.
      *
-     * @param messageID - the ID of the message
-     * @param paymentID - the ID of the payment to which the message is linked
-     * @param accountID - the ID of the user's account
-     * @param amountCents - the amount in cents to charge
-     * @param createdAt - moment at which the message is sent and the payment timer starts
-     * @return true iff the charge is successful and false otherwise
-     * @throws SQLException - in case of a database failure
+     * @param messageID identifies this message, so that repeats are recognised
+     * @param paymentID the payment to complete, which does not need a hold
+     * @param accountID the account to charge
+     * @param amountCents the amount to charge, in cents
+     * @param createdAt when the message was received
+     * @return true if the account was charged; false if the payment is already completed or
+     *     cancelled, or the account does not exist
+     * @throws SQLException if the database fails, in which case nothing is saved
      */
     public boolean charge(int messageID, int paymentID, int accountID, long amountCents, Timestamp createdAt) throws SQLException {
         try (Connection conn = this.db.connect()) {
@@ -119,14 +132,15 @@ public class Payments {
     }
 
     /**
-     * This method handles messages of type cancel.
+     * Cancels a payment on hold and makes its money available again.
      *
-     * @param messageID - the ID of the message
-     * @param paymentID - the ID of the payment to which the message is linked
-     * @param accountID - the ID of the user's account
-     * @param createdAt - moment at which the message is sent and the payment timer starts
-     * @return true iff the cancel is successful and false otherwise
-     * @throws SQLException - in case of a database failure
+     * @param messageID identifies this message, so that repeats are recognised
+     * @param paymentID the payment to cancel
+     * @param accountID the account the payment belongs to
+     * @param createdAt when the message was received
+     * @return true if the payment is now cancelled, or already was; false if it is completed or does
+     *     not exist, or the account does not exist
+     * @throws SQLException if the database fails, in which case nothing is saved
      */
     public boolean cancel(int messageID, int paymentID, int accountID, Timestamp createdAt) throws SQLException {
         try (Connection conn = this.db.connect()) {
