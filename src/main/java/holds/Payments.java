@@ -27,6 +27,12 @@ public class Payments {
 
             conn.setAutoCommit(false); // use transaction
 
+            // findAccount first -> lock
+            Account account = findAccount(conn, accountID);
+            if (account == null) return false;
+            long totalCents = account.totalCents();
+            long availableCents = account.availableCents();
+
             var repeat = findMessage(conn, accountID, messageID);
             if (repeat.isPresent()) return repeat.get();
 
@@ -38,11 +44,6 @@ public class Payments {
                 conn.commit();
                 return answer;
             }
-
-            Account cents = findAccount(conn, accountID);
-            if (cents == null) return false;
-            long totalCents = cents.totalCents();
-            long availableCents = cents.availableCents();
 
             if (availableCents >= amountCents) {
                 createMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, true);
@@ -78,13 +79,13 @@ public class Payments {
 
             conn.setAutoCommit(false);
 
-            var repeat = findMessage(conn, accountID, messageID);
-            if (repeat.isPresent()) return repeat.get();
-
             Account account = findAccount(conn, accountID);
             if (account == null) return false;
             long totalCents = account.totalCents();
             long availableCents = account.availableCents();
+
+            var repeat = findMessage(conn, accountID, messageID);
+            if (repeat.isPresent()) return repeat.get();
 
             Payment payment = findPayment(conn, accountID, paymentID);
             if (payment != null) {
@@ -132,13 +133,13 @@ public class Payments {
 
             conn.setAutoCommit(false);
 
-            var repeat = findMessage(conn, accountID, messageID);
-            if (repeat.isPresent()) return repeat.get();
-
             Account account = findAccount(conn, accountID);
             if (account == null) return false;
             long totalCents = account.totalCents();
             long availableCents = account.availableCents();
+
+            var repeat = findMessage(conn, accountID, messageID);
+            if (repeat.isPresent()) return repeat.get();
 
             Payment payment = findPayment(conn, accountID, paymentID);
             if (payment != null) {
@@ -173,7 +174,7 @@ public class Payments {
     }
 
     private Account findAccount(Connection conn, int accountID) throws SQLException {
-        String findAccountQuery = "SELECT * FROM accounts WHERE accountID = ?";
+        String findAccountQuery = "SELECT * FROM accounts WHERE accountID = ? FOR UPDATE"; // blocked by a lock
         PreparedStatement findAccountStmt = conn.prepareStatement(findAccountQuery);
         findAccountStmt.setInt(1, accountID);
         ResultSet accountRs = findAccountStmt.executeQuery();
