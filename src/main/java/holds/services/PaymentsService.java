@@ -45,23 +45,21 @@ public class PaymentsService {
 
             // findAccount first -> lock
             Account account = findAccount(conn, accountID);
+            if  (account == null) return false;
 
             Message repeat = findMessage(conn, accountID, messageID);
+            if (repeat != null) return repeat.answer();
+
             Payment payment = findPayment(conn, accountID, paymentID);
 
-            PaymentDecision decision = acceptHold(account, payment, repeat, amountCents);
-
-            if (repeat != null) {
-                conn.rollback(); // rollback in case of repeat
-                return decision.answer();
-            }
+            PaymentDecision decision = decideHold(account, payment, repeat, amountCents);
 
             Account updatedAccount = decision.account();
             Payment newPayment = decision.payment();
 
             if (updatedAccount != null) {
-                long totalCents = decision.account().totalCents();
-                long availableCents = decision.account().availableCents();
+                long totalCents = updatedAccount.totalCents();
+                long availableCents = updatedAccount.availableCents();
                 updateAccount(conn, accountID, totalCents, availableCents);
             }
 
@@ -95,41 +93,33 @@ public class PaymentsService {
             conn.setAutoCommit(false);
 
             Account account = findAccount(conn, accountID);
-            if (account == null) return false;
-            long totalCents = account.totalCents();
-            long availableCents = account.availableCents();
-
-            var repeat = findMessage(conn, accountID, messageID);
+            if  (account == null) return false;
+            Message repeat = findMessage(conn, accountID, messageID);
             if (repeat != null) return repeat.answer();
-
             Payment payment = findPayment(conn, accountID, paymentID);
-            if (payment != null) {
-                PaymentState paymentState = payment.state();
-                if (paymentState == PaymentState.HOLD) {
-                    long holdCents = payment.paymentCents();
-                    createMessage(conn, accountID, paymentID, messageID, MessageType.CHARGE, createdAt, amountCents, true);
+            PaymentDecision decision = decideCharge(account, payment, repeat, amountCents);
+
+            Account updatedAccount = decision.account();
+            Payment newPayment = decision.payment();
+
+            if (updatedAccount != null) {
+                long totalCents = updatedAccount.totalCents();
+                long availableCents = updatedAccount.availableCents();
+                updateAccount(conn, accountID, totalCents, availableCents);
+            }
+
+            if (newPayment != null) {
+                if (payment != null) {
                     updatePayment(conn, accountID, paymentID, PaymentState.COMPLETED, amountCents);
-                    updateAccount(conn, accountID, totalCents - amountCents, availableCents + holdCents - amountCents);
-                    conn.commit();
-                    return true;
-                } else if (paymentState == PaymentState.CANCELLED ||  paymentState == PaymentState.COMPLETED) {
-                    createMessage(conn, accountID, paymentID, messageID, MessageType.CHARGE, createdAt, amountCents, false);
-                    conn.commit();
-                    return false;
                 } else {
-                    System.out.println("EXPIRED and EARLYCANCELLED not handled yet");
-                    conn.commit();
-                    return false;
+                    createPayment(conn, accountID, paymentID, PaymentState.COMPLETED, createdAt, amountCents);
                 }
             }
 
-            createMessage(conn, accountID, paymentID, messageID, MessageType.CHARGE, createdAt, amountCents, true);
-            createPayment(conn, accountID, paymentID, PaymentState.COMPLETED, createdAt, amountCents);
-            updateAccount(conn, accountID, totalCents - amountCents, availableCents - amountCents);
-
+            boolean successful = decision.answer();
+            createMessage(conn, accountID, paymentID, messageID, MessageType.CHARGE, createdAt, amountCents, successful);
             conn.commit();
-
-            return true;
+            return successful;
         }
     }
 
@@ -151,41 +141,29 @@ public class PaymentsService {
 
             Account account = findAccount(conn, accountID);
             if (account == null) return false;
-            long totalCents = account.totalCents();
-            long availableCents = account.availableCents();
-
-            var repeat = findMessage(conn, accountID, messageID);
+            Message repeat = findMessage(conn, accountID, messageID);
             if (repeat != null) return repeat.answer();
-
             Payment payment = findPayment(conn, accountID, paymentID);
-            if (payment != null) {
-                PaymentState paymentState = payment.state();
-                if (paymentState == PaymentState.HOLD) {
-                    long holdCents = payment.paymentCents();
-                    createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, true);
-                    updatePayment(conn, accountID, paymentID, PaymentState.CANCELLED, holdCents);
-                    updateAccount(conn, accountID, totalCents, availableCents + holdCents);
-                    conn.commit();
-                    return true;
-                } else if (paymentState == PaymentState.CANCELLED) {
-                    createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, true);
-                    conn.commit();
-                    return true;
-                } else if (paymentState == PaymentState.COMPLETED) {
-                    createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, false);
-                    conn.commit();
-                    return false;
-                } else {
-                    System.out.println("EXPIRED and EARLYCANCELLED not handled yet");
-                    conn.commit();
-                    return false;
-                }
+            PaymentDecision decision = decideCancel(account, payment, repeat);
+
+            Account updatedAccount = decision.account();
+            Payment updatedPayment = decision.payment();
+
+            if (updatedAccount != null) {
+                long totalCents = updatedAccount.totalCents();
+                long availableCents = updatedAccount.availableCents();
+                updateAccount(conn, accountID, totalCents, availableCents);
             }
 
-            // EARLYCANCEL TO BE IMPLEMENTED
-            createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, false);
+            if (updatedPayment != null) {
+                long paymentCents = updatedPayment.paymentCents();
+                updatePayment(conn, accountID, paymentID, PaymentState.CANCELLED, paymentCents);
+            }
+
+            boolean successful = decision.answer();
+            createMessage(conn, accountID, paymentID, messageID, MessageType.CANCEL, createdAt, 0, successful);
             conn.commit();
-            return false;
+            return successful;
         }
     }
 }
