@@ -1,7 +1,6 @@
-package holds;
+package holds.services;
 
 import holds.repositories.Database;
-import holds.services.PaymentsService;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;

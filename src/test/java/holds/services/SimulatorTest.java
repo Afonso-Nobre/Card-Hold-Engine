@@ -1,4 +1,4 @@
-package holds;
+package holds.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,7 +19,6 @@ import holds.domain.Account;
 import holds.domain.MessageType;
 import holds.repositories.AccountsRepository;
 import holds.repositories.Database;
-import holds.services.PaymentsService;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;

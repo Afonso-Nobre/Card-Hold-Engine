@@ -1,21 +1,26 @@
-package holds;
+package holds.services;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
 
 import holds.repositories.Database;
-import holds.services.PaymentsService;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-import java.sql.*;
-import java.time.Instant;
-
-import static org.junit.jupiter.api.Assertions.*;
-
 /** Each test uses its own account, because they share one database. */
 @Testcontainers
-class CancelTest {
+class HoldTest {
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
@@ -31,61 +36,52 @@ class CancelTest {
     }
 
     @Test
-    void holdThenCancel() throws SQLException {
+    void repeatedMessageHoldsTheMoneyOnce() throws SQLException {
         addAccount(1, 25000);
 
-        assertTrue(hold(1, 12, 1, 20000));
-        assertTrue(cancel(2, 12, 1));
+        assertTrue(hold(1, 7, 1, 20000));
+        assertTrue(hold(1, 7, 1, 20000));
 
-        assertBalances(1, 25000, 25000);
-        assertEquals(2, messageCount(1));
+        assertBalances(1, 5000, 25000);
+        assertEquals(1, messageCount(1));
     }
 
     @Test
-    void alreadyCancelled() throws SQLException {
-        addAccount(2, 25000);
+    void repeatOfDeclinedHoldStaysDeclinedAfterTopUp() throws SQLException {
+        addAccount(2, 5000);
+        assertFalse(hold(1, 7, 2, 10000));
 
-        assertTrue(hold(1, 12, 2, 20000));
-        assertTrue(cancel(2, 12, 2));
-        assertTrue(cancel(3, 12, 2));
+        topUp(2, 20000);
 
+        assertFalse(hold(1, 7, 2, 10000));
         assertBalances(2, 25000, 25000);
-        assertEquals(3, messageCount(2));
     }
 
     @Test
-    void completeThenCancel() throws SQLException {
-        addAccount(3, 21000);
+    void accountsCanUseTheSameIds() throws SQLException {
+        addAccount(3, 25000);
+        addAccount(4, 5000);
 
-        assertTrue(charge(2, 15, 3, 23000));
-        assertFalse(cancel(3, 15, 3));
+        assertTrue(hold(1, 7, 3, 10000));
+        assertFalse(hold(1, 7, 4, 10000));
 
-        assertBalances(3, -2000, -2000);
-        assertEquals(2, messageCount(3));
+        assertBalances(3, 15000, 25000);
+        assertBalances(4, 5000, 5000);
     }
 
     @Test
-    void cancelThenCharge() throws SQLException {
-        addAccount(4, 25000);
+    void secondHoldOnTheSamePaymentIsRefusedAndRemembered() throws SQLException {
+        addAccount(5, 25000);
+        assertTrue(hold(1, 7, 5, 10000));
 
-        assertTrue(hold(1, 12, 4, 20000));
-        assertTrue(cancel(2, 12, 4));
-        assertFalse(charge(3, 12, 4, 15000));
+        assertFalse(hold(2, 7, 5, 5000));
 
-        assertBalances(4, 25000, 25000);
-        assertEquals(3, messageCount(4));
+        assertBalances(5, 15000, 25000);
+        assertEquals(2, messageCount(5));
     }
 
     private static boolean hold(int messageId, int paymentId, int accountId, long cents) throws SQLException {
         return paymentsService.hold(messageId, paymentId, accountId, cents, Timestamp.from(Instant.now()));
-    }
-
-    private static boolean charge(int messageId, int paymentId, int accountId, long cents) throws SQLException {
-        return paymentsService.charge(messageId, paymentId, accountId, cents, Timestamp.from(Instant.now()));
-    }
-
-    private static boolean cancel(int messageId, int paymentId, int accountId) throws SQLException {
-        return paymentsService.cancel(messageId, paymentId, accountId, Timestamp.from(Instant.now()));
     }
 
     private static void addAccount(int accountId, long cents) throws SQLException {

@@ -1,8 +1,7 @@
-package holds;
+package holds.repositories;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import holds.repositories.Database;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;

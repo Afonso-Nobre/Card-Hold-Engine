@@ -1,7 +1,21 @@
 package holds.domain;
 
+/**
+ * Decides what each message does to an account and its payment.
+ * These methods only calculate. They don't read or save anything, so every rule can be tested
+ * without a database.
+ */
 public class PaymentRules {
 
+    /**
+     * Accepts a hold on a new payment if enough money is available. A hold that arrives after its
+     * payment was completed is accepted, but changes nothing.
+     *
+     * @param account the user's account
+     * @param payment the existing payment, or null if there is none
+     * @param amountCents the amount involved in this payment
+     * @return whether the hold is accepted, along with the updated account and payment
+     */
     public static PaymentDecision decideHold(Account account, Payment payment, long amountCents) {
 
         long totalCents = account.totalCents();
@@ -22,6 +36,14 @@ public class PaymentRules {
         }
     }
 
+    /**
+     * Accepts a charge on a new payment or one on hold, even if the balance becomes negative.
+     *
+     * @param account the user's account
+     * @param payment the existing payment, or null if there is none
+     * @param amountCents the amount involved in this payment
+     * @return whether the hold is accepted, along with the updated account and payment
+     */
     public static PaymentDecision decideCharge(Account account, Payment payment, long amountCents) {
 
         long totalCents = account.totalCents();
@@ -47,6 +69,14 @@ public class PaymentRules {
         return new PaymentDecision(true, updatedAccount, newPayment);
     }
 
+    /**
+     * Cancels a payment on hold and releases its money. Cancelling twice is accepted, but changes
+     * nothing.
+     *
+     * @param account the user's account
+     * @param payment the existing payment, or null if there is none
+     * @return whether the hold is accepted, along with the updated account and payment
+     */
     public static PaymentDecision decideCancel(Account account, Payment payment) {
 
         long totalCents = account.totalCents();
