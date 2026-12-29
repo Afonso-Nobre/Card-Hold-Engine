@@ -2,13 +2,10 @@ package holds.domain;
 
 public class PaymentRules {
 
-    public static PaymentDecision decideHold(Account account, Payment payment, Message repeat, long amountCents) {
+    public static PaymentDecision decideHold(Account account, Payment payment, long amountCents) {
 
-        if (account == null) return new PaymentDecision(false, null, null);
         long totalCents = account.totalCents();
         long availableCents = account.availableCents();
-
-        if (repeat != null) return new PaymentDecision(repeat.answer(), null, null);
 
         if (payment != null) {
             PaymentState paymentState = payment.state();
@@ -25,13 +22,10 @@ public class PaymentRules {
         }
     }
 
-    public static PaymentDecision decideCharge(Account account, Payment payment, Message repeat, long amountCents) {
+    public static PaymentDecision decideCharge(Account account, Payment payment, long amountCents) {
 
-        if (account == null) return new PaymentDecision(false, null, null);
         long totalCents = account.totalCents();
         long availableCents = account.availableCents();
-
-        if (repeat != null) return new PaymentDecision(repeat.answer(), null, null);
 
         if (payment != null) {
             PaymentState paymentState = payment.state();
@@ -53,13 +47,10 @@ public class PaymentRules {
         return new PaymentDecision(true, updatedAccount, newPayment);
     }
 
-    public static PaymentDecision decideCancel(Account account, Payment payment, Message repeat) {
+    public static PaymentDecision decideCancel(Account account, Payment payment) {
 
-        if (account == null) return new PaymentDecision(false, null, null);
         long totalCents = account.totalCents();
         long availableCents = account.availableCents();
-
-        if (repeat != null) return new PaymentDecision(repeat.answer(), null, null);
 
         if (payment != null) {
             PaymentState paymentState = payment.state();

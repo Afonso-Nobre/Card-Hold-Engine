@@ -52,7 +52,7 @@ public class PaymentsService {
 
             Payment payment = findPayment(conn, accountID, paymentID);
 
-            PaymentDecision decision = decideHold(account, payment, repeat, amountCents);
+            PaymentDecision decision = decideHold(account, payment, amountCents);
 
             Account updatedAccount = decision.account();
             Payment newPayment = decision.payment();
@@ -97,7 +97,7 @@ public class PaymentsService {
             Message repeat = findMessage(conn, accountID, messageID);
             if (repeat != null) return repeat.answer();
             Payment payment = findPayment(conn, accountID, paymentID);
-            PaymentDecision decision = decideCharge(account, payment, repeat, amountCents);
+            PaymentDecision decision = decideCharge(account, payment, amountCents);
 
             Account updatedAccount = decision.account();
             Payment newPayment = decision.payment();
@@ -144,7 +144,7 @@ public class PaymentsService {
             Message repeat = findMessage(conn, accountID, messageID);
             if (repeat != null) return repeat.answer();
             Payment payment = findPayment(conn, accountID, paymentID);
-            PaymentDecision decision = decideCancel(account, payment, repeat);
+            PaymentDecision decision = decideCancel(account, payment);
 
             Account updatedAccount = decision.account();
             Payment updatedPayment = decision.payment();
