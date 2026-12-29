@@ -14,6 +14,12 @@ import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+
+import holds.domain.Account;
+import holds.domain.MessageType;
+import holds.repositories.AccountsRepository;
+import holds.repositories.Database;
+import holds.services.PaymentsService;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -43,14 +49,14 @@ class SimulatorTest {
     void moneyAlwaysAddsUp() throws Exception {
         Database database = new Database(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         database.migrate();
-        Accounts accounts = new Accounts(database);
+        AccountsRepository accountsRepository = new AccountsRepository(database);
         for (int id = 1; id <= ACCOUNTS; id++) {
-            assertTrue(accounts.create(id, STARTING_CENTS));
+            assertTrue(accountsRepository.create(id, STARTING_CENTS));
         }
 
         long seed = System.nanoTime();
         List<Message> messages = randomMessages(new Random(seed));
-        List<Boolean> answers = sendAll(new Payments(database), messages);
+        List<Boolean> answers = sendAll(new PaymentsService(database), messages);
 
         System.out.println("Seed " + seed + ": sent " + messages.size() + " messages, accepted "
                 + answers.stream().filter(accepted -> accepted).count());
@@ -58,7 +64,7 @@ class SimulatorTest {
         assertRepeatsGetTheSameAnswer(messages, answers);
         for (int id = 1; id <= ACCOUNTS; id++) {
             String where = "account " + id + ", seed " + seed;
-            Account account = accounts.find(id).orElseThrow();
+            Account account = accountsRepository.find(id).orElseThrow();
             long charged = sumOfPayments(database, id, "COMPLETED");
             long held = sumOfPayments(database, id, "HOLD");
 
@@ -87,12 +93,12 @@ class SimulatorTest {
         return messages;
     }
 
-    static List<Boolean> sendAll(Payments payments, List<Message> messages) throws Exception {
+    static List<Boolean> sendAll(PaymentsService paymentsService, List<Message> messages) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(THREADS);
         try {
             List<Future<Boolean>> futures = new ArrayList<>();
             for (Message message : messages) {
-                futures.add(pool.submit(() -> send(payments, message)));
+                futures.add(pool.submit(() -> send(paymentsService, message)));
             }
             List<Boolean> answers = new ArrayList<>();
             for (Future<Boolean> future : futures) {
@@ -104,12 +110,12 @@ class SimulatorTest {
         }
     }
 
-    private static boolean send(Payments payments, Message m) throws SQLException {
+    private static boolean send(PaymentsService paymentsService, Message m) throws SQLException {
         Timestamp now = Timestamp.from(Instant.now());
         return switch (m.type()) {
-            case HOLD -> payments.hold(m.id(), m.paymentId(), m.accountId(), m.cents(), now);
-            case CHARGE -> payments.charge(m.id(), m.paymentId(), m.accountId(), m.cents(), now);
-            case CANCEL -> payments.cancel(m.id(), m.paymentId(), m.accountId(), now);
+            case HOLD -> paymentsService.hold(m.id(), m.paymentId(), m.accountId(), m.cents(), now);
+            case CHARGE -> paymentsService.charge(m.id(), m.paymentId(), m.accountId(), m.cents(), now);
+            case CANCEL -> paymentsService.cancel(m.id(), m.paymentId(), m.accountId(), now);
         };
     }
 

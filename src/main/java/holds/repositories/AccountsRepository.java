@@ -1,14 +1,16 @@
-package holds;
+package holds.repositories;
+
+import holds.domain.Account;
 
 import java.sql.SQLException;
 import java.util.Optional;
 
 /** Creates and reads accounts, so the API can be tried without writing SQL. */
-public class Accounts {
+public class AccountsRepository {
 
     private final Database db;
 
-    public Accounts(Database db) {
+    public AccountsRepository(Database db) {
         this.db = db;
     }
 

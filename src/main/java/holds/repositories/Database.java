@@ -1,4 +1,4 @@
-package holds;
+package holds.repositories;
 
 import java.sql.Connection;
 import java.sql.DriverManager;

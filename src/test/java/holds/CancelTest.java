@@ -1,5 +1,7 @@
 package holds;
 
+import holds.repositories.Database;
+import holds.services.PaymentsService;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
@@ -19,13 +21,13 @@ class CancelTest {
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
 
     static Database database;
-    static Payments payments;
+    static PaymentsService paymentsService;
 
     @BeforeAll
     static void setUp() {
         database = new Database(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         database.migrate();
-        payments = new Payments(database);
+        paymentsService = new PaymentsService(database);
     }
 
     @Test
@@ -75,15 +77,15 @@ class CancelTest {
     }
 
     private static boolean hold(int messageId, int paymentId, int accountId, long cents) throws SQLException {
-        return payments.hold(messageId, paymentId, accountId, cents, Timestamp.from(Instant.now()));
+        return paymentsService.hold(messageId, paymentId, accountId, cents, Timestamp.from(Instant.now()));
     }
 
     private static boolean charge(int messageId, int paymentId, int accountId, long cents) throws SQLException {
-        return payments.charge(messageId, paymentId, accountId, cents, Timestamp.from(Instant.now()));
+        return paymentsService.charge(messageId, paymentId, accountId, cents, Timestamp.from(Instant.now()));
     }
 
     private static boolean cancel(int messageId, int paymentId, int accountId) throws SQLException {
-        return payments.cancel(messageId, paymentId, accountId, Timestamp.from(Instant.now()));
+        return paymentsService.cancel(messageId, paymentId, accountId, Timestamp.from(Instant.now()));
     }
 
     private static void addAccount(int accountId, long cents) throws SQLException {

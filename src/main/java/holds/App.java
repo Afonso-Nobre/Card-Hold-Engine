@@ -2,6 +2,10 @@ package holds;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import holds.repositories.AccountsRepository;
+import holds.repositories.Database;
+import holds.services.PaymentsService;
+
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -25,8 +29,8 @@ public final class App {
     public static void main(String[] args) throws IOException {
         Database database = Database.fromEnvironment();
         database.migrate();
-        Payments payments = new Payments(database);
-        Accounts accounts = new Accounts(database);
+        PaymentsService paymentsService = new PaymentsService(database);
+        AccountsRepository accountsRepository = new AccountsRepository(database);
 
         HttpServer server = HttpServer.create(new InetSocketAddress(8080), 0);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -36,23 +40,23 @@ public final class App {
             return new Response(200, "ok");
         }));
 
-        post(server, "/holds", form -> answer(payments.hold(
+        post(server, "/holds", form -> answer(paymentsService.hold(
                 id(form, "messageId"), id(form, "paymentId"), id(form, "accountId"), amount(form), now())));
 
-        post(server, "/charges", form -> answer(payments.charge(
+        post(server, "/charges", form -> answer(paymentsService.charge(
                 id(form, "messageId"), id(form, "paymentId"), id(form, "accountId"), amount(form), now())));
 
-        post(server, "/cancels", form -> answer(payments.cancel(
+        post(server, "/cancels", form -> answer(paymentsService.cancel(
                 id(form, "messageId"), id(form, "paymentId"), id(form, "accountId"), now())));
 
-        post(server, "/accounts", form -> accounts.create(id(form, "accountId"), amount(form))
+        post(server, "/accounts", form -> accountsRepository.create(id(form, "accountId"), amount(form))
                 ? new Response(201, "created")
                 : new Response(409, "account already exists"));
 
         server.createContext("/accounts/", exchange -> run(exchange, () -> {
             String path = exchange.getRequestURI().getPath();
             int accountId = Integer.parseInt(path.substring("/accounts/".length()));
-            return accounts.find(accountId)
+            return accountsRepository.find(accountId)
                     .map(a -> new Response(200, "available=" + a.availableCents() + " total=" + a.totalCents()))
                     .orElse(new Response(404, "no such account"));
         }));

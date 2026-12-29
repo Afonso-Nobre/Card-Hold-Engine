@@ -1,4 +1,4 @@
-package holds;
+package holds.domain;
 
 public enum MessageType {
     HOLD,

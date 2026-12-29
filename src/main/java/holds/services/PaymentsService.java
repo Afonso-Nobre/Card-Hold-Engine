@@ -1,7 +1,12 @@
-package holds;
+package holds.services;
+
+import holds.domain.*;
+import holds.repositories.Database;
 
 import java.sql.*;
-import java.util.Optional;
+
+import static holds.domain.PaymentRules.*;
+import static holds.repositories.PaymentsRepository.*;
 
 /**
  * Applies hold, charge and cancel messages to an account.
@@ -12,11 +17,11 @@ import java.util.Optional;
  * A message ID is unique within an account. Sending the same message again returns the
  * original answer and changes nothing.
  */
-public class Payments {
+public class PaymentsService {
 
     private Database db;
 
-    public Payments(Database db) {
+    public PaymentsService(Database db) {
         this.db = db;
     }
 
@@ -40,37 +45,34 @@ public class Payments {
 
             // findAccount first -> lock
             Account account = findAccount(conn, accountID);
-            if (account == null) return false;
-            long totalCents = account.totalCents();
-            long availableCents = account.availableCents();
 
-            var repeat = findMessage(conn, accountID, messageID);
-            if (repeat.isPresent()) return repeat.get();
-
+            Message repeat = findMessage(conn, accountID, messageID);
             Payment payment = findPayment(conn, accountID, paymentID);
-            if (payment != null) {
-                PaymentState paymentState = payment.state();
-                boolean answer = (paymentState == PaymentState.COMPLETED);
-                createMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, answer);
-                conn.commit();
-                return answer;
+
+            PaymentDecision decision = acceptHold(account, payment, repeat, amountCents);
+
+            if (repeat != null) {
+                conn.rollback(); // rollback in case of repeat
+                return decision.answer();
             }
 
-            if (availableCents >= amountCents) {
-                createMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, true);
+            Account updatedAccount = decision.account();
+            Payment newPayment = decision.payment();
+
+            if (updatedAccount != null) {
+                long totalCents = decision.account().totalCents();
+                long availableCents = decision.account().availableCents();
+                updateAccount(conn, accountID, totalCents, availableCents);
+            }
+
+            if (newPayment != null) {
                 createPayment(conn, accountID, paymentID, PaymentState.HOLD, createdAt, amountCents);
-                updateAccount(conn, accountID, totalCents, availableCents - amountCents);
-
-                conn.commit(); // commit transaction
-
-                return true;
-            } else {
-                createMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, false);
-
-                conn.commit();
-
-                return false;
             }
+
+            boolean successful = decision.answer();
+            createMessage(conn, accountID, paymentID, messageID, MessageType.HOLD, createdAt, amountCents, successful);
+            conn.commit();
+            return successful;
         }
     }
 
@@ -98,7 +100,7 @@ public class Payments {
             long availableCents = account.availableCents();
 
             var repeat = findMessage(conn, accountID, messageID);
-            if (repeat.isPresent()) return repeat.get();
+            if (repeat != null) return repeat.answer();
 
             Payment payment = findPayment(conn, accountID, paymentID);
             if (payment != null) {
@@ -153,7 +155,7 @@ public class Payments {
             long availableCents = account.availableCents();
 
             var repeat = findMessage(conn, accountID, messageID);
-            if (repeat.isPresent()) return repeat.get();
+            if (repeat != null) return repeat.answer();
 
             Payment payment = findPayment(conn, accountID, paymentID);
             if (payment != null) {
@@ -185,89 +187,5 @@ public class Payments {
             conn.commit();
             return false;
         }
-    }
-
-    private Account findAccount(Connection conn, int accountID) throws SQLException {
-        String findAccountQuery = "SELECT * FROM accounts WHERE accountID = ? FOR UPDATE"; // blocked by a lock
-        PreparedStatement findAccountStmt = conn.prepareStatement(findAccountQuery);
-        findAccountStmt.setInt(1, accountID);
-        ResultSet accountRs = findAccountStmt.executeQuery();
-        if (!accountRs.next()) {
-            System.out.println("Account does not exist");
-            return null;
-        }
-        long totalCents = accountRs.getLong("totalCents");
-        long availableCents = accountRs.getLong("availableCents");
-        return new Account(totalCents, availableCents);
-    }
-
-    private Payment findPayment(Connection conn, int accountID, int paymentID) throws SQLException {
-        String paymentQuery = "SELECT * FROM payments WHERE accountID = ? AND paymentID = ?";
-        PreparedStatement paymentStmt = conn.prepareStatement(paymentQuery);
-        paymentStmt.setInt(1, accountID);
-        paymentStmt.setInt(2, paymentID);
-        ResultSet paymentRs = paymentStmt.executeQuery();
-        if (!paymentRs.next()) {
-            return null;
-        }
-        PaymentState paymentState = PaymentState.valueOf(paymentRs.getString("state").toUpperCase());
-        long paymentCents = paymentRs.getLong("paymentCents");
-        return new Payment(paymentState, paymentCents);
-    }
-
-    private Optional<Boolean> findMessage(Connection conn, int accountID, int messageID) throws SQLException {
-        String messageQuery = "SELECT * FROM messages WHERE accountID = ? AND messageID = ?";
-        PreparedStatement messageStmt = conn.prepareStatement(messageQuery);
-        messageStmt.setInt(1, accountID);
-        messageStmt.setInt(2, messageID);
-        ResultSet messageRs = messageStmt.executeQuery();
-        if (messageRs.next()) {
-            return Optional.of(messageRs.getBoolean("answer"));
-        } else {
-            return Optional.empty();
-        }
-    }
-
-    private void createMessage(Connection conn, int accountID, int paymentID, int messageID, MessageType type, Timestamp createdAt, long messageCents, boolean successful) throws SQLException {
-        String createMessageQuery = "INSERT INTO messages VALUES (?, ?, ?, ?::MessageType, ?, ?, ?)";
-        PreparedStatement createMessageStmt = conn.prepareStatement(createMessageQuery);
-        createMessageStmt.setInt(1, accountID);
-        createMessageStmt.setInt(2, paymentID);
-        createMessageStmt.setInt(3, messageID);
-        createMessageStmt.setString(4, type.toString());
-        createMessageStmt.setTimestamp(5, createdAt);
-        createMessageStmt.setLong(6, messageCents);
-        createMessageStmt.setBoolean(7, successful);
-        createMessageStmt.executeUpdate();
-    }
-
-    private void createPayment(Connection conn, int accountID, int paymentID, PaymentState state, Timestamp createdAt, long paymentCents) throws SQLException {
-        String createPaymentQuery = "INSERT INTO payments VALUES (?, ?, ?::PaymentState, ?, ?)";
-        PreparedStatement createPaymentStmt = conn.prepareStatement(createPaymentQuery);
-        createPaymentStmt.setInt(1, accountID);
-        createPaymentStmt.setInt(2, paymentID);
-        createPaymentStmt.setString(3, state.toString());
-        createPaymentStmt.setTimestamp(4, createdAt);
-        createPaymentStmt.setLong(5, paymentCents);
-        createPaymentStmt.executeUpdate();
-    }
-
-    private void updatePayment(Connection conn, int accountID, int paymentID, PaymentState state, long paymentCents) throws SQLException {
-        String createPaymentQuery = "UPDATE payments SET state = ?::PaymentState, paymentCents = ? WHERE accountID = ? AND paymentID = ?";
-        PreparedStatement createPaymentStmt = conn.prepareStatement(createPaymentQuery);
-        createPaymentStmt.setString(1, state.toString());
-        createPaymentStmt.setLong(2, paymentCents);
-        createPaymentStmt.setInt(3, accountID);
-        createPaymentStmt.setInt(4, paymentID);
-        createPaymentStmt.executeUpdate();
-    }
-    
-    private void updateAccount(Connection conn, int accountID, long totalCents, long availableCents) throws SQLException {
-        String updateAccountQuery = "UPDATE accounts SET totalCents = ?, availableCents = ? WHERE accountID = ?";
-        PreparedStatement updateAccountStmt = conn.prepareStatement(updateAccountQuery);
-        updateAccountStmt.setLong(1, totalCents);
-        updateAccountStmt.setLong(2, availableCents);
-        updateAccountStmt.setInt(3, accountID);
-        updateAccountStmt.executeUpdate();
     }
 }
